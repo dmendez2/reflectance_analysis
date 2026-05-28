@@ -12,18 +12,25 @@ C_LIGHT = 299792458 # Speed of light (m/s)
 H_PLANCK = 6.62607015e-34 # Plancks constant (J/Hz)
 JOULE_TO_EV = 6.242e+18 # J --> eV conversion
 
+GLOBAL_SUBSTRATE_REFLECTANCE_WAVELENGTHS = None
+GLOBAL_SUBSTRATE_REFLECTANCE = None
+GLOBAL_SUBSTRATE_WAVELENGTHS = None
+GLOBAL_SUBSTRATE_INTENSITIES = None
+GLOBAL_ARRAY_WAVELENGTHS = None
+GLOBAL_ARRAY_INTENSITIES = None
+
 def Plot_1D_Reflectance_Spectra(wavelengths_energies, reflectance, plotEnergy = False, plotReflectance = False, wantSave = False, savePath = None):
-    plt.figure(figsize=(15, 12), dpi=120)
+    plt.figure(figsize=(15, 8), dpi=120)
     plt.plot(wavelengths_energies, reflectance, linewidth = 1.5, color = '#0B3C5D')
     if plotEnergy:
-        plt.xlabel("Energy (eV)", fontsize = 20)
+        plt.xlabel("Energy (eV)", fontsize = 18)
     else:
-        plt.xlabel("Wavelength (nm)", fontsize = 20)
+        plt.xlabel("Wavelength (nm)", fontsize = 18)
         
     if plotReflectance:
-        plt.ylabel("Reflectance (%)", fontsize = 20)
+        plt.ylabel("Reflectance (%)", fontsize = 18)
     else:
-        plt.ylabel("Intensity", fontsize = 20)
+        plt.ylabel("Intensity", fontsize = 18)
     plt.xticks(fontsize = 16)
     plt.yticks(fontsize = 16)
     
@@ -41,16 +48,16 @@ def Plot_1D_Reflectance_Spectra(wavelengths_energies, reflectance, plotEnergy = 
 def Plot_Multi_1D_Reflectance_Spectra(wavelengths_energies, angles, reflectance_2D, plotEnergy = False, wantSave = False, savePath = None):
     # Generate colors from a colormap
     colors = plt.cm.coolwarm(np.linspace(0, 1, len(angles)))
-    plt.figure(figsize=(15, 12), dpi=120)
+    plt.figure(figsize=(15, 8), dpi=120)
     for i in range(0, len(angles)):
         current_reflectance = reflectance_2D[i,:]
         plt.plot(wavelengths_energies, current_reflectance, linewidth = 1.5, color = colors[i], label = f"{angles[i]}°")
         
     if plotEnergy:
-        plt.xlabel("Energy (eV)", fontsize = 20)
+        plt.xlabel("Energy (eV)", fontsize = 18)
     else:
-        plt.xlabel("Wavelength (nm)", fontsize = 20)
-    plt.ylabel("Reflectance (%)", fontsize = 20)
+        plt.xlabel("Wavelength (nm)", fontsize = 18)
+    plt.ylabel("Reflectance (%)", fontsize = 18)
     plt.xticks(fontsize = 16)
     plt.yticks(fontsize = 16)
     
@@ -70,7 +77,7 @@ def Plot_Multi_1D_Reflectance_Spectra(wavelengths_energies, angles, reflectance_
     
 def Plot_2D_Reflectance_Spectra(wavelengths_energies, angular_band, reflectance_2D, plotEnergy = False, wantSave = False, savePath = None):
     # Use a log-scale or adjust vmin/vmax to see faint higher orders
-    fig, ax = plt.subplots(figsize = (15, 12), dpi = 150)
+    fig, ax = plt.subplots(figsize = (15, 8), dpi = 150)
     im = None
     if plotEnergy:
         sort_idx = np.argsort(wavelengths_energies)
@@ -188,7 +195,7 @@ def Parse_Directory_For_Central_Wavelength(directory):
     return wavelength_map
 
 # Opens the hdf5 file and returns the raw data
-def Get_Raw_Data(file_name, Py = 1120, Px_max = 6248):
+def Get_Raw_Data(file_name, pixel_band, Px_max = 6248):
     intensity_data = None
     wavelength_data = None
     with h5py.File(file_name, 'r') as f:
@@ -208,7 +215,7 @@ def Get_Raw_Data(file_name, Py = 1120, Px_max = 6248):
         gamma = f.attrs["tilt_angle (rads)"]
         lambda_c = f.attrs["central_wavelength (nm)"]
         
-    intensity_data = raw_data[:, Py].reshape(-1)
+    intensity_data = np.squeeze(raw_data[:, pixel_band])
         
     pixels = np.arange(0, Px_max, 1)
     calibrator = WavelengthCalibrator()
@@ -216,6 +223,19 @@ def Get_Raw_Data(file_name, Py = 1120, Px_max = 6248):
     wavelength_data = calibrator.Get_Calibrated_Wavelength_From_Pixel(pixels)
         
     return wavelength_data, intensity_data
+
+def Get_Measurements(data_directory, central_wavelengths, pixel_band):
+    data_map = Parse_Directory_For_Central_Wavelength(data_directory)
+    
+    wavelengths = []
+    intensities = []
+    for w in central_wavelengths:
+        wl, intens = Get_Raw_Data(data_directory + '/' + data_map[w][0], pixel_band)
+        
+        wavelengths.append(wl)
+        intensities.append(intens)
+    
+    return wavelengths, intensities
 
 # Computing the S-Polarized Reflectance from the Fresnel Equations
 # n_i is the index of refraction for the material light was initially traveling through, in this case air
@@ -267,11 +287,10 @@ def Get_InP_Reflectance(InP_reflectance_file_path, polarization, theta, wl_min =
     
     return desired_wavelengths, R_interp
 
-def Get_Maximum_Intensity(substrate_directory, substrate_map, central_wavelengths, Py):
+def Get_Maximum_Intensity(Py):
     max_intensity = 0
-    for w in central_wavelengths:
-        s_wl, s_int = Get_Raw_Data(substrate_directory + '/' + substrate_map[w][0], Py)
-        current_max_intensity = np.max(s_int)
+    for intens in GLOBAL_SUBSTRATE_INTENSITIES:
+        current_max_intensity = np.max(intens[Py, :])
         
         if current_max_intensity > max_intensity:
             max_intensity = current_max_intensity
@@ -363,9 +382,7 @@ def Blend_Windows(global_wavelength_grid, scans):
     # However, it is a safeguard for numerical inaccuracy
     return accum / global_blending_window
 
-def Process_Individual_Data(data_directory, central_wavelengths, Py = 1120):
-    data_map = Parse_Directory_For_Central_Wavelength(data_directory)
-
+def Process_Individual_Data(wavelength_data, intensity_data, Py):
     scans = []
 
     wl_min = +np.inf
@@ -375,14 +392,10 @@ def Process_Individual_Data(data_directory, central_wavelengths, Py = 1120):
     # ===============================
     # ---- Process each window ----
     # ===============================
-    for w in central_wavelengths:
-
-        # --- Load data ---
-        wl, intens = Get_Raw_Data(data_directory + '/' + data_map[w][0], Py = Py)
-
-        wl  = np.asarray(wl).squeeze()
-        intens  = np.asarray(intens).squeeze()
-
+    for wl, intens in zip(wavelength_data, intensity_data):
+        # Subset the data to only analyze a singular pixel/angle
+        intens = intens[Py, :]
+        
         # ============================================
         # ---- Determine true overlap region ----
         # ============================================
@@ -422,12 +435,8 @@ def Process_Individual_Data(data_directory, central_wavelengths, Py = 1120):
     return global_wavelength_grid, stitched_intens
 
 # Process Raw Arrays when the measurements for the substrate and array at a given wavelength occured at the different calibration points through interpolation
-def Process_Raw_Arrays_Different_Calibration(array_directory, InP_substrate_directory, array_map, substrate_map, central_wavelengths, InP_reflectance_path, polarization, theta = 0, Py_sample = 1120, Py_substrate = 1120):
-    # Get all the data from each measurement 
-    array_map = Parse_Directory_For_Central_Wavelength(array_directory)
-    substrate_map = Parse_Directory_For_Central_Wavelength(InP_substrate_directory)
-    
-    global_max_intensity = Get_Maximum_Intensity(InP_substrate_directory, substrate_map, central_wavelengths, Py_substrate)
+def Process_Raw_Arrays_Different_Calibration(Py):
+    global_max_intensity = Get_Maximum_Intensity(Py)
 
     scans = []
 
@@ -438,16 +447,11 @@ def Process_Raw_Arrays_Different_Calibration(array_directory, InP_substrate_dire
     # ===============================
     # ---- Process each window ----
     # ===============================
-    for w in central_wavelengths:
+    for a_wl, s_wl, a_int, s_int in zip(GLOBAL_ARRAY_WAVELENGTHS, GLOBAL_SUBSTRATE_WAVELENGTHS, GLOBAL_ARRAY_INTENSITIES, GLOBAL_SUBSTRATE_INTENSITIES):
 
-        # --- Load data ---
-        a_wl, a_int = Get_Raw_Data(array_directory + '/' + array_map[w][0], Py_sample)
-        s_wl, s_int = Get_Raw_Data(InP_substrate_directory + '/' + substrate_map[w][0], Py_substrate)
-
-        a_wl  = np.asarray(a_wl).squeeze()
-        s_wl  = np.asarray(s_wl).squeeze()
-        a_int = np.asarray(a_int).squeeze()
-        s_int = np.asarray(s_int).squeeze()
+        # --- Subset for a certain pixel/angle ---
+        a_int = a_int[Py, :]
+        s_int = s_int[Py, :]
             
         # ============================================
         # ---- Determine true overlap region ----
@@ -500,7 +504,8 @@ def Process_Raw_Arrays_Different_Calibration(array_directory, InP_substrate_dire
     
     # Load the known reflectance data for the substrate and interpolate it onto the grid
     # Keep in mind R_Substrate = I_Substrate / I_0
-    r_wl, r_int = Get_InP_Reflectance(InP_reflectance_path, polarization, theta, np.min(global_wavelength_grid), np.max(global_wavelength_grid))
+    r_wl = GLOBAL_SUBSTRATE_REFLECTANCE_WAVELENGTHS
+    r_int = GLOBAL_SUBSTRATE_REFLECTANCE[Py, :]
     R_substrate = np.interp(global_wavelength_grid, r_wl, r_int)
     
     # Compute the reflectance
@@ -542,7 +547,6 @@ def Process_Raw_Arrays_Different_Calibration(array_directory, InP_substrate_dire
     # Convert to a percentage
     reflectance *= 100
     
-
     return global_wavelength_grid, reflectance
 
 NUMERICAL_APERTURE = 0.41
@@ -560,38 +564,48 @@ signal_mask = (pixel_band >= bottom_row) & (pixel_band <= top_row)
 pixel_band = pixel_band[signal_mask]
 angular_band = angular_band[signal_mask]
 
+# Read in the raw data arrays but subset the arrays by the band of pixels which actually have signal
+# Subsetting the arrays will reduce a lot of memory overhead
+GLOBAL_SUBSTRATE_WAVELENGTHS, GLOBAL_SUBSTRATE_INTENSITIES = Get_Measurements(s_pol_InP_directory, central_wavelengths, pixel_band)
+GLOBAL_ARRAY_WAVELENGTHS, GLOBAL_ARRAY_INTENSITIES = Get_Measurements(s_pol_mid_array_directory, central_wavelengths, pixel_band)
+
+# Update the pixel band to start from 0 now since the data was subset
+pixel_band = np.arange(0, len(pixel_band), 1)
+
 # Plot the raw intensity of the data
-normal_idx = np.argwhere(angular_band == 0)
+normal_idx = np.argwhere(angular_band == 0)[0]
 normal_pixel = pixel_band[normal_idx][0]
-s_pol_InP_wavelengths, s_pol_InP_spectra = Process_Individual_Data(s_pol_InP_directory, central_wavelengths, normal_pixel)
-s_pol_mid_array_wavelengths, s_pol_mid_array_spectra = Process_Individual_Data(s_pol_mid_array_directory, central_wavelengths, normal_pixel)
+s_pol_InP_wavelengths, s_pol_InP_spectra = Process_Individual_Data(GLOBAL_SUBSTRATE_WAVELENGTHS, GLOBAL_SUBSTRATE_INTENSITIES, normal_pixel)
+s_pol_mid_array_wavelengths, s_pol_mid_array_spectra = Process_Individual_Data(GLOBAL_ARRAY_WAVELENGTHS, GLOBAL_ARRAY_INTENSITIES, normal_pixel)
 Plot_1D_Reflectance_Spectra(s_pol_InP_wavelengths, s_pol_InP_spectra, plotEnergy = False, plotReflectance = False, wantSave = True, savePath = 'C:/Users/dm223/OneDrive/Documents/Wagner_Docs/Processed_Data/Reflectance_Measurements/Plots/raw_intensities/raw_s_pol_InP_spectra.png')
 Plot_1D_Reflectance_Spectra(s_pol_mid_array_wavelengths, s_pol_mid_array_spectra, plotEnergy = False, plotReflectance = False, wantSave = True, savePath = 'C:/Users/dm223/OneDrive/Documents/Wagner_Docs/Processed_Data/Reflectance_Measurements/Plots/raw_intensities/raw_s_pol_mid_array_spectra.png')
 
 # Plot the InP Reflectance computed from the refractive indices provided by Adachi 1989 for various angles
-InP_wavelengths = []
-InP_reflectances = []
-angles_of_interest = np.arange(0, 5, 1)
-for a in angles_of_interest:
-    r_wl, r_int = Get_InP_Reflectance(InP_reflectance_path, 's_pol', a, 600, 1000)
+GLOBAL_SUBSTRATE_REFLECTANCE = []
+for a in angular_band:
+    r_wl = None
+    r_int = None
+    if a > 0:
+        r_wl, r_int = Get_InP_Reflectance(InP_reflectance_path, 's_pol', a, 600, 1000)
+    else: 
+        r_wl, r_int = Get_InP_Reflectance(InP_reflectance_path, 's_pol', -a, 600, 1000)
     
-    InP_wavelengths = r_wl
-    InP_reflectances.append(r_int)
-InP_reflectances = np.vstack(InP_reflectances)
-Plot_Multi_1D_Reflectance_Spectra(InP_wavelengths, angles_of_interest, InP_reflectances, plotEnergy = False, wantSave = True, savePath = 'C:/Users/dm223/OneDrive/Documents/Wagner_Docs/Processed_Data/Reflectance_Measurements/Plots/reflectance/1D_Multi_Angle/InP_reflectance_Adachi_1989.png')
+    GLOBAL_SUBSTRATE_REFLECTANCE_WAVELENGTHS = r_wl
+    GLOBAL_SUBSTRATE_REFLECTANCE.append(r_int)
+GLOBAL_SUBSTRATE_REFLECTANCE = np.vstack(GLOBAL_SUBSTRATE_REFLECTANCE)
 
-i = 0
+# Look at InP reflectance for only certain angles and then plot the reflectance for these angles
+angles_of_interest = np.arange(0, 5, 1)
+pixels_of_interest = np.argmin(np.abs(angular_band[:, None] - angles_of_interest), axis = 0)
+Plot_Multi_1D_Reflectance_Spectra(GLOBAL_SUBSTRATE_REFLECTANCE_WAVELENGTHS, angles_of_interest, GLOBAL_SUBSTRATE_REFLECTANCE[pixels_of_interest, :], plotEnergy = False, wantSave = True, savePath = 'C:/Users/dm223/OneDrive/Documents/Wagner_Docs/Processed_Data/Reflectance_Measurements/Plots/reflectance/1D_Multi_Angle/InP_reflectance_Adachi_1989.png')
+
+# Process the full 2D signal
 reflectance_data = []
 wavelengths = []
-for i in range(0, len(pixel_band)):
-    p = pixel_band[i]
-    a = angular_band[i]
-    wavelengths, reflectance = Process_Raw_Arrays_Different_Calibration(s_pol_mid_array_directory, s_pol_InP_directory, central_wavelengths, InP_reflectance_path, 's_pol', theta = a, Py_sample = p, Py_substrate = p)
+for p in pixel_band:
+    wavelengths, reflectance = Process_Raw_Arrays_Different_Calibration(Py = p)
     reflectance_data.append(reflectance)
-    
-    if a == 0:
-        Plot_1D_Reflectance_Spectra(wavelengths, reflectance, plotEnergy = False, plotReflectance = True, wantSave = True, savePath = 'C:/Users/dm223/OneDrive/Documents/Wagner_Docs/Processed_Data/Reflectance_Measurements/Plots/reflectance/1D/s_pol_mid_array_normal_reflectance.png')
-    
+
 reflectance_2D = np.vstack(reflectance_data)
 Plot_2D_Reflectance_Spectra(wavelengths, angular_band, reflectance_2D, plotEnergy = False, wantSave = True, savePath = 'C:/Users/dm223/OneDrive/Documents/Wagner_Docs/Processed_Data/Reflectance_Measurements/Plots/reflectance/2D/s_pol_mid_array_angularly_spectrally_resolved_reflectance.png')
 
@@ -601,8 +615,8 @@ Plot_2D_Reflectance_Spectra(energies, angular_band, reflectance_2D, plotEnergy =
 mean_reflectance = np.mean(reflectance_2D, axis = 0)
 Plot_1D_Reflectance_Spectra(wavelengths, reflectance, plotEnergy = False, plotReflectance = True, wantSave = True, savePath = 'C:/Users/dm223/OneDrive/Documents/Wagner_Docs/Processed_Data/Reflectance_Measurements/Plots/reflectance/1D/s_pol_mid_array_mean_reflectance.png')
 
-angles_of_interest = np.array([-4, -3, -2, -1, 0, 1, 2, 3, 4])
-angles_idx = np.abs(angular_band[:, None] - angles_of_interest).argmin(axis=0)
+angles_of_interest = np.array([0, 1, 2, 3, 4])
+angles_idx = np.argmin(np.abs(angular_band[:, None] - angles_of_interest), axis = 0)
 reflectances_of_interest = reflectance_2D[angles_idx, :]
 Plot_Multi_1D_Reflectance_Spectra(wavelengths, angles_of_interest, reflectance_2D, plotEnergy = False, wantSave = True, savePath = 'C:/Users/dm223/OneDrive/Documents/Wagner_Docs/Processed_Data/Reflectance_Measurements/Plots/reflectance/1D_Multi_Angle/s_pol_mid_array_multi_angle_reflectances.png')
 
